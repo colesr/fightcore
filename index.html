@@ -1,0 +1,677 @@
+```html
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>GORELINE • STICK FIGHT</title>
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=VT323&display=swap');
+
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+
+        body {
+            background: #111;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            min-height: 100vh;
+            overflow: hidden;
+            image-rendering: pixelated;
+        }
+
+        .window {
+            width: 960px;
+            background: #f0f0f0;
+            border: 12px solid #222;
+            border-top: 42px solid #222;
+            box-shadow: 
+                0 0 0 8px #444,
+                25px 25px 40px rgba(0, 0, 0, 0.8);
+            position: relative;
+            border-radius: 4px;
+        }
+
+        .window::before {
+            content: "GORELINE";
+            position: absolute;
+            top: -32px;
+            left: 24px;
+            font-family: 'VT323', monospace;
+            font-size: 28px;
+            color: #c00;
+            letter-spacing: 4px;
+            text-shadow: 2px 2px 0 #000;
+            z-index: 10;
+        }
+
+        .window::after {
+            content: "□ ■ ×";
+            position: absolute;
+            top: -33px;
+            right: 18px;
+            font-size: 22px;
+            color: #c00;
+            letter-spacing: 8px;
+        }
+
+        canvas {
+            display: block;
+            background: #f8f8f8;
+            image-rendering: crisp-edges;
+        }
+
+        .overlay {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            pointer-events: none;
+            display: flex;
+            flex-direction: column;
+            justify-content: space-between;
+            padding: 20px;
+            font-family: 'VT323', monospace;
+            color: #111;
+            z-index: 5;
+        }
+
+        .instructions {
+            font-size: 18px;
+            background: rgba(255,255,255,0.9);
+            padding: 8px 16px;
+            border: 3px solid #111;
+            width: fit-content;
+            align-self: center;
+            box-shadow: 4px 4px 0 #111;
+        }
+
+        .game-over {
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            background: rgba(0,0,0,0.95);
+            color: #c00;
+            font-family: 'VT323', monospace;
+            font-size: 64px;
+            padding: 20px 60px;
+            border: 8px solid #c00;
+            text-align: center;
+            display: none;
+            text-shadow: 0 0 20px #f00;
+        }
+    </style>
+</head>
+<body>
+    <div class="window">
+        <canvas id="canvas" width="900" height="500"></canvas>
+        
+        <div class="overlay">
+            <div class="instructions">
+                WASD = MOVE • J = STAB • K = BITE • L = GRAB &amp; KICK<br>
+                <span style="color:#c00">ONLY BLOOD IS RED. EVERYTHING ELSE IS BLACK &amp; WHITE.</span>
+            </div>
+        </div>
+
+        <div id="gameOver" class="game-over">
+            <div id="winnerText"></div>
+            <div style="font-size:24px; margin-top:10px;">PRESS R TO RESTART</div>
+        </div>
+    </div>
+
+    <script>
+        const canvas = document.getElementById('canvas');
+        const ctx = canvas.getContext('2d');
+        const gameOverScreen = document.getElementById('gameOver');
+        const winnerText = document.getElementById('winnerText');
+
+        // Game constants
+        const WIDTH = 900;
+        const HEIGHT = 500;
+        const FLOOR_Y = 380;
+
+        // Player & Enemy objects
+        let player = {
+            x: 220,
+            y: FLOOR_Y,
+            facingRight: true,
+            health: 100,
+            state: 'idle',
+            timer: 0,
+            vx: 0,
+            color: '#111'
+        };
+
+        let enemy = {
+            x: 680,
+            y: FLOOR_Y,
+            facingRight: false,
+            health: 100,
+            state: 'idle',
+            timer: 0,
+            vx: 0,
+            color: '#111'
+        };
+
+        // Blood particles (enhanced: drops, chunks, splats + trails)
+        let blood = [];
+        
+        // Persistent floor blood stains (grotesque pools that stay)
+        let floorBlood = [];
+
+        // Keyboard
+        let keys = {};
+
+        // Animation frame counter
+        let frame = 0;
+
+        function resetGame() {
+            player.x = 220;
+            player.health = 100;
+            player.state = 'idle';
+            player.timer = 0;
+            
+            enemy.x = 680;
+            enemy.health = 100;
+            enemy.state = 'idle';
+            enemy.timer = 0;
+            
+            blood = [];
+            floorBlood = [];
+            gameOverScreen.style.display = 'none';
+        }
+
+        function drawBackground() {
+            ctx.fillStyle = '#f8f8f8';
+            ctx.fillRect(0, 0, WIDTH, HEIGHT);
+
+            ctx.strokeStyle = '#111';
+            ctx.lineWidth = 12;
+            ctx.beginPath();
+            ctx.moveTo(20, 20);
+            ctx.lineTo(20, HEIGHT - 20);
+            ctx.lineTo(WIDTH - 20, HEIGHT - 20);
+            ctx.lineTo(WIDTH - 20, 20);
+            ctx.lineTo(20, 20);
+            ctx.stroke();
+
+            ctx.lineWidth = 6;
+            ctx.beginPath();
+            ctx.moveTo(20, 120);
+            ctx.lineTo(WIDTH - 20, 120);
+            ctx.moveTo(20, HEIGHT - 100);
+            ctx.lineTo(WIDTH - 20, HEIGHT - 100);
+            ctx.moveTo(160, 20);
+            ctx.lineTo(160, HEIGHT - 20);
+            ctx.moveTo(WIDTH - 160, 20);
+            ctx.lineTo(WIDTH - 160, HEIGHT - 20);
+            ctx.stroke();
+
+            ctx.lineWidth = 18;
+            ctx.beginPath();
+            ctx.moveTo(40, FLOOR_Y + 8);
+            ctx.lineTo(WIDTH - 40, FLOOR_Y + 8);
+            ctx.stroke();
+
+            ctx.lineWidth = 3;
+            for (let i = 60; i < WIDTH - 60; i += 45) {
+                ctx.beginPath();
+                ctx.moveTo(i, FLOOR_Y + 12);
+                ctx.lineTo(i + 12, FLOOR_Y + 38);
+                ctx.stroke();
+            }
+
+            ctx.lineWidth = 8;
+            ctx.beginPath();
+            ctx.moveTo(40, 80);
+            ctx.lineTo(WIDTH - 40, 80);
+            ctx.stroke();
+        }
+
+        function drawStickman(entity, isPlayer) {
+            const x = entity.x;
+            const baseY = entity.y;
+            const dir = entity.facingRight ? 1 : -1;
+            const state = entity.state;
+            const t = entity.timer;
+            const anim = frame * 0.2;
+
+            ctx.save();
+            ctx.strokeStyle = entity.color;
+            ctx.fillStyle = '#f8f8f8';
+            ctx.lineWidth = 9;
+            ctx.lineCap = 'round';
+            ctx.lineJoin = 'round';
+
+            // HEAD
+            const headX = x;
+            const headY = baseY - 115;
+            ctx.beginPath();
+            ctx.arc(headX, headY, 22, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.stroke();
+
+            // Eyes
+            ctx.fillStyle = '#111';
+            const eyeOffset = dir * 8;
+            ctx.fillRect(headX - 11 + eyeOffset, headY - 8, 7, 4);
+            ctx.fillRect(headX + 4 + eyeOffset, headY - 8, 7, 4);
+
+            // BODY
+            const shoulderY = headY + 26;
+            const hipY = baseY - 48;
+            ctx.beginPath();
+            ctx.moveTo(x, shoulderY);
+            ctx.lineTo(x, hipY);
+            ctx.stroke();
+
+            // ARMS
+            const armShoulderY = shoulderY + 8;
+
+            let leftArmAngle = 0;
+            if (state === 'stab') leftArmAngle = dir * 1.8;
+            else if (state === 'bite') leftArmAngle = dir * -0.6;
+            else if (state === 'grabkick') leftArmAngle = dir * 1.2;
+            else if (state === 'walk') leftArmAngle = Math.sin(anim) * 0.7;
+            else leftArmAngle = Math.sin(anim * 0.8) * 0.3;
+
+            const leftHandX = x + dir * Math.cos(leftArmAngle) * 48 - 18 * dir;
+            const leftHandY = armShoulderY + Math.sin(leftArmAngle) * 48;
+            ctx.beginPath();
+            ctx.moveTo(x - 12 * dir, armShoulderY);
+            ctx.lineTo(leftHandX, leftHandY);
+            ctx.stroke();
+
+            let rightArmAngle = 0;
+            if (state === 'stab') rightArmAngle = dir * -0.4;
+            else if (state === 'bite') rightArmAngle = dir * 1.1;
+            else if (state === 'grabkick') rightArmAngle = dir * -1.4;
+            else if (state === 'walk') rightArmAngle = Math.sin(anim + Math.PI) * 0.7;
+            else rightArmAngle = Math.sin(anim * 0.8 + Math.PI) * 0.3;
+
+            const rightHandX = x + dir * Math.cos(rightArmAngle) * 48 + 18 * dir;
+            const rightHandY = armShoulderY + Math.sin(rightArmAngle) * 48;
+            ctx.beginPath();
+            ctx.moveTo(x + 12 * dir, armShoulderY);
+            ctx.lineTo(rightHandX, rightHandY);
+            ctx.stroke();
+
+            if (state === 'stab' && t > 8 && t < 18) {
+                ctx.lineWidth = 5;
+                ctx.beginPath();
+                ctx.moveTo(leftHandX, leftHandY);
+                ctx.lineTo(leftHandX + dir * 52, leftHandY - 8);
+                ctx.stroke();
+                ctx.lineWidth = 9;
+            }
+
+            // LEGS
+            const legHipY = hipY + 4;
+            let leftLegAngle = 0;
+            let rightLegAngle = 0;
+
+            if (state === 'walk') {
+                leftLegAngle = Math.sin(anim) * 1.1;
+                rightLegAngle = Math.sin(anim + Math.PI) * 1.1;
+            } else if (state === 'grabkick' && t > 6 && t < 22) {
+                rightLegAngle = dir * -1.8;
+                leftLegAngle = 0.4;
+            } else {
+                leftLegAngle = Math.sin(anim * 0.3) * 0.3;
+                rightLegAngle = Math.sin(anim * 0.3 + Math.PI) * 0.3;
+            }
+
+            const leftFootX = x - 18 * dir + Math.sin(leftLegAngle) * 48 * dir;
+            const leftFootY = baseY + Math.cos(leftLegAngle) * 48;
+            ctx.beginPath();
+            ctx.moveTo(x - 14 * dir, legHipY);
+            ctx.lineTo(leftFootX, leftFootY);
+            ctx.stroke();
+
+            const rightFootX = x + 18 * dir + Math.sin(rightLegAngle) * 48 * dir;
+            const rightFootY = baseY + Math.cos(rightLegAngle) * 48;
+            ctx.beginPath();
+            ctx.moveTo(x + 14 * dir, legHipY);
+            ctx.lineTo(rightFootX, rightFootY);
+            ctx.stroke();
+
+            if (state === 'bite' && t > 4 && t < 18) {
+                ctx.fillStyle = '#111';
+                ctx.beginPath();
+                ctx.ellipse(headX + dir * 6, headY + 6, 14, 8, 0, 0, Math.PI * 2);
+                ctx.fill();
+                ctx.strokeStyle = '#f8f8f8';
+                ctx.lineWidth = 2;
+                for (let i = -3; i <= 3; i++) {
+                    ctx.beginPath();
+                    ctx.moveTo(headX + dir * (8 + i * 4), headY + 2);
+                    ctx.lineTo(headX + dir * (8 + i * 4), headY + 14);
+                    ctx.stroke();
+                }
+                ctx.strokeStyle = '#111';
+            }
+
+            ctx.restore();
+        }
+
+        // ENHANCED: Much more particles + 3 types (drop / chunk / splat)
+        function createBlood(x, y, intensity) {
+            const numParticles = Math.floor(intensity * 2.4) + 22; // way more gore
+            for (let i = 0; i < numParticles; i++) {
+                const angle = Math.random() * Math.PI * 2;
+                let speed = 3.5 + Math.random() * 13;
+                
+                const rand = Math.random();
+                let type, size, life, vx, vy;
+
+                if (rand < 0.55) { // fast blood drops (most common)
+                    type = 'drop';
+                    size = 2 + Math.random() * 4;
+                    life = 28 + Math.random() * 42;
+                    speed *= 1.4;
+                    vy = Math.sin(angle) * speed - (7 + Math.random() * 9);
+                } 
+                else if (rand < 0.88) { // meaty chunks
+                    type = 'chunk';
+                    size = 5 + Math.random() * 8;
+                    life = 48 + Math.random() * 38;
+                    speed *= 0.8;
+                    vy = Math.sin(angle) * speed - (3 + Math.random() * 5);
+                } 
+                else { // huge grotesque splats
+                    type = 'splat';
+                    size = 12 + Math.random() * 11;
+                    life = 65 + Math.random() * 55;
+                    speed *= 0.45;
+                    vy = Math.sin(angle) * speed - 2.5;
+                }
+
+                vx = Math.cos(angle) * speed;
+
+                blood.push({
+                    x: x + (Math.random() * 14 - 7),
+                    y: y + (Math.random() * 14 - 7),
+                    vx: vx,
+                    vy: vy,
+                    life: life,
+                    size: size,
+                    type: type
+                });
+            }
+        }
+
+        function update() {
+            frame++;
+
+            // Player movement
+            player.vx = 0;
+            if (keys['a'] || keys['A']) player.vx = -5.5;
+            if (keys['d'] || keys['D']) player.vx = 5.5;
+            if (keys['w'] || keys['W']) player.y = Math.max(player.y - 4, FLOOR_Y - 80);
+            if (keys['s'] || keys['S']) player.y = Math.min(player.y + 3, FLOOR_Y);
+
+            player.x += player.vx;
+            player.x = Math.max(80, Math.min(player.x, WIDTH - 80));
+            player.facingRight = enemy.x > player.x;
+
+            // Attacks
+            if (player.timer <= 0) {
+                if (keys['j'] || keys['J']) { player.state = 'stab'; player.timer = 26; }
+                else if (keys['k'] || keys['K']) { player.state = 'bite'; player.timer = 30; }
+                else if (keys['l'] || keys['L']) { player.state = 'grabkick'; player.timer = 34; }
+            }
+
+            if (player.timer > 0) {
+                player.timer--;
+                if (player.timer === 0) player.state = 'idle';
+            }
+
+            // Enemy AI
+            const dist = Math.abs(player.x - enemy.x);
+            if (dist > 110) enemy.vx = (player.x > enemy.x) ? 4.2 : -4.2;
+            else if (dist < 80) enemy.vx = (player.x > enemy.x) ? -4.2 : 4.2;
+            else enemy.vx = 0;
+            
+            enemy.x += enemy.vx;
+            enemy.x = Math.max(80, Math.min(enemy.x, WIDTH - 80));
+            enemy.facingRight = player.x > enemy.x;
+
+            if (enemy.timer <= 0 && Math.random() < 0.035) {
+                const rand = Math.random();
+                if (rand < 0.4) { enemy.state = 'stab'; enemy.timer = 26; }
+                else if (rand < 0.7) { enemy.state = 'bite'; enemy.timer = 30; }
+                else { enemy.state = 'grabkick'; enemy.timer = 34; }
+            }
+
+            if (enemy.timer > 0) {
+                enemy.timer--;
+                if (enemy.timer === 0) enemy.state = 'idle';
+            }
+
+            // Attack hit detection
+            if (player.timer > 10 && player.timer < 20) {
+                if (Math.abs(player.x - enemy.x) < 92 && player.facingRight === (enemy.x > player.x)) {
+                    let damage = player.state === 'stab' ? 18 : player.state === 'bite' ? 26 : 32;
+                    enemy.health -= damage;
+                    createBlood(enemy.x + (player.facingRight ? 48 : -48), enemy.y - 82, damage * 2.8 + 32); // MASSIVE gore boost
+                    
+                    enemy.x += player.facingRight ? 26 : -26;
+                    enemy.state = 'hit';
+                    enemy.timer = 12;
+                }
+            }
+
+            if (enemy.timer > 10 && enemy.timer < 20) {
+                if (Math.abs(enemy.x - player.x) < 92 && enemy.facingRight === (player.x > enemy.x)) {
+                    let damage = enemy.state === 'stab' ? 17 : enemy.state === 'bite' ? 24 : 29;
+                    player.health -= damage;
+                    createBlood(player.x + (enemy.facingRight ? -48 : 48), player.y - 82, damage * 2.8 + 35);
+                    
+                    player.x += enemy.facingRight ? -24 : 24;
+                    player.state = 'hit';
+                    player.timer = 12;
+                }
+            }
+
+            // ENHANCED blood physics + floor splatter
+            for (let i = blood.length - 1; i >= 0; i--) {
+                const b = blood[i];
+                b.x += b.vx;
+                b.y += b.vy;
+                b.vy += 0.39;           // stronger gravity
+                b.vx *= 0.968;
+                b.life--;
+
+                // Floor collision = grotesque pooling
+                if (b.y > FLOOR_Y + 10) {
+                    b.y = FLOOR_Y + 10;
+                    if (b.vy > 1.5) {
+                        floorBlood.push({
+                            x: b.x,
+                            size: b.size * 1.65 + Math.random() * 14,
+                            alpha: 0.92
+                        });
+                        b.vy = -b.vy * (0.18 + Math.random() * 0.18);
+                        b.vx *= 0.45;
+                    } else {
+                        // final splat
+                        floorBlood.push({
+                            x: b.x,
+                            size: b.size * 1.9 + Math.random() * 9,
+                            alpha: 0.88
+                        });
+                        b.life = 4;
+                    }
+                }
+
+                if (b.life <= 0 || b.y > HEIGHT + 100) blood.splice(i, 1);
+            }
+
+            // Passive bleeding when low health (extra grotesque)
+            if (player.health < 45 && Math.random() < 0.13) {
+                createBlood(player.x + (Math.random() * 22 - 11), player.y - 98, 8);
+            }
+            if (enemy.health < 45 && Math.random() < 0.13) {
+                createBlood(enemy.x + (Math.random() * 22 - 11), enemy.y - 98, 8);
+            }
+
+            // Very slow fade on floor blood (stays for the whole match)
+            for (let i = floorBlood.length - 1; i >= 0; i--) {
+                floorBlood[i].alpha -= 0.0009;
+                if (floorBlood[i].alpha <= 0) floorBlood.splice(i, 1);
+            }
+
+            // Game over
+            if (player.health <= 0 || enemy.health <= 0) {
+                gameOverScreen.style.display = 'flex';
+                if (player.health <= 0) {
+                    winnerText.innerHTML = `ENEMY WINS<br><span style="font-size:32px">YOUR STICKMAN IS MEAT</span>`;
+                } else {
+                    winnerText.innerHTML = `YOU WIN<br><span style="font-size:32px">THEY ARE NOW RED MIST</span>`;
+                }
+            }
+        }
+
+        function drawHealthBars() {
+            ctx.fillStyle = '#111';
+            ctx.font = 'bold 22px VT323';
+            ctx.textAlign = 'left';
+            ctx.fillText('YOU', 48, 42);
+            ctx.fillStyle = '#ddd';
+            ctx.fillRect(48, 54, 204, 26);
+            ctx.fillStyle = player.health > 30 ? '#111' : '#c00';
+            ctx.fillRect(50, 56, player.health * 2, 22);
+
+            ctx.textAlign = 'right';
+            ctx.fillStyle = '#111';
+            ctx.fillText('THEM', WIDTH - 48, 42);
+            ctx.fillStyle = '#ddd';
+            ctx.fillRect(WIDTH - 252, 54, 204, 26);
+            ctx.fillStyle = enemy.health > 30 ? '#111' : '#c00';
+            ctx.fillRect(WIDTH - 250 - (100 - enemy.health) * 2, 56, enemy.health * 2, 22);
+        }
+
+        function draw() {
+            drawBackground();
+
+            // Persistent floor blood pools (first, under everything)
+            ctx.fillStyle = '#c00';
+            for (let stain of floorBlood) {
+                ctx.globalAlpha = stain.alpha * 0.78;
+                const tilt = (Math.random() - 0.5) * 0.4;
+                ctx.beginPath();
+                ctx.ellipse(stain.x, FLOOR_Y + 29, stain.size * 1.15, stain.size * 0.42, tilt, 0, Math.PI * 2);
+                ctx.fill();
+                
+                // extra gore around big pools
+                if (stain.size > 18) {
+                    ctx.globalAlpha = stain.alpha * 0.35;
+                    ctx.beginPath();
+                    ctx.ellipse(stain.x + 11, FLOOR_Y + 34, stain.size * 0.55, stain.size * 0.28, tilt + 1.2, 0, Math.PI * 2);
+                    ctx.fill();
+                }
+            }
+            ctx.globalAlpha = 1.0;
+
+            // Stickmen
+            drawStickman(player, true);
+            drawStickman(enemy, false);
+
+            // ENHANCED blood particles
+            ctx.fillStyle = '#c00';
+            ctx.strokeStyle = '#c00';
+            for (let b of blood) {
+                const alpha = Math.max(0.25, b.life / 58);
+                ctx.globalAlpha = alpha;
+
+                const sz = b.size;
+
+                if (b.type === 'drop') {
+                    // teardrop blood drop
+                    ctx.save();
+                    const rot = Math.atan2(b.vy, b.vx);
+                    ctx.translate(b.x, b.y);
+                    ctx.rotate(rot);
+                    ctx.beginPath();
+                    ctx.ellipse(0, 0, sz * 0.55, sz * 1.45, 0, 0, Math.PI * 2);
+                    ctx.fill();
+                    ctx.restore();
+
+                    // trailing streak
+                    ctx.lineWidth = sz * 0.85;
+                    ctx.beginPath();
+                    ctx.moveTo(b.x, b.y);
+                    ctx.lineTo(b.x - b.vx * 1.9, b.y - b.vy * 1.9);
+                    ctx.stroke();
+                } 
+                else if (b.type === 'chunk') {
+                    // chunky meat blob
+                    ctx.beginPath();
+                    ctx.arc(b.x, b.y, sz * 0.78, 0, Math.PI * 2);
+                    ctx.fill();
+
+                    // extra gore tendrils
+                    ctx.lineWidth = 3.2;
+                    for (let i = 0; i < 3; i++) {
+                        const a = Math.random() * Math.PI * 2;
+                        ctx.beginPath();
+                        ctx.moveTo(b.x, b.y);
+                        ctx.lineTo(b.x + Math.cos(a) * sz * 1.4, b.y + Math.sin(a) * sz * 1.1);
+                        ctx.stroke();
+                    }
+                } 
+                else { // splat
+                    // big chunky splatter
+                    ctx.beginPath();
+                    ctx.arc(b.x, b.y, sz * 0.9, 0, Math.PI * 2);
+                    ctx.fill();
+
+                    ctx.lineWidth = 4.5;
+                    for (let i = 0; i < 5; i++) {
+                        const a = Math.random() * Math.PI * 2;
+                        ctx.beginPath();
+                        ctx.moveTo(b.x, b.y);
+                        ctx.quadraticCurveTo(
+                            b.x + Math.cos(a) * sz * 0.8,
+                            b.y + Math.sin(a) * sz * 0.8,
+                            b.x + Math.cos(a) * sz * 1.9,
+                            b.y + Math.sin(a) * sz * 1.6
+                        );
+                        ctx.stroke();
+                    }
+                }
+            }
+            ctx.globalAlpha = 1.0;
+
+            drawHealthBars();
+        }
+
+        function gameLoop() {
+            update();
+            draw();
+            requestAnimationFrame(gameLoop);
+        }
+
+        window.addEventListener('keydown', e => {
+            keys[e.key] = true;
+            if (gameOverScreen.style.display === 'flex' && (e.key === 'r' || e.key === 'R')) {
+                resetGame();
+            }
+        });
+
+        window.addEventListener('keyup', e => {
+            keys[e.key] = false;
+        });
+
+        resetGame();
+        gameLoop();
+    </script>
+</body>
+</html>
+```
